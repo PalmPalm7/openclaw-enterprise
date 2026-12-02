@@ -1,0 +1,66 @@
+OCE #7773 — two-engine host verification, 2026-12-03 (Asia/Shanghai)
+
+Apple silicon Mac; two independent Lima 2.2.1 VMs; both Podman servers 5.8.9,
+rootful; k3d 5.9.0. Launcher Git blob c5d91af39be7e15b2389db293f30332440f60095;
+SHA256 7bf9dccec7472215e73053522d890513a949258399dd3c779849e9aa461d014d.
+Fixture preparation source: 87a9ddc09a5167f59a3dfb434938e9ebcdb87113.
+Run on each engine: node scripts/ci/prepare.ts --lane k3d-fixture-state --state <owned-state-file>
+Both exited 0. Each native guest Podman identity matched its forwarded socket.
+Both journals bound to the correct socket. Both clusters had 2 Ready v1.35.9+k3s1
+nodes and healthy PostgreSQL. This credential-free fixture exercised no model turn.
+
+Launcher evidence. <ENGINE_A> and <ENGINE_B> stand for the two local socket
+paths. Native CONTAINER_HOST selected the endpoint; the caller left DOCKER_HOST
+unset. For the default-state checks OCC_K3D_STATE_DIR was also unset. An isolated
+XDG_STATE_HOME selected the standard k3d-podman-codex location, symlinked to
+the unmodified real A fixture directory. The explicit common directory was
+also checked independently.
+
+A selects A state: ./scripts/k3d info => exit 0
+  Engine:           Podman
+  Prepared state:   incomplete
+The fixture lane creates the cluster and storage independently of a model-backed
+development environment, hence “incomplete” in the launcher display.
+
+B selects A state: ./scripts/k3d info => exit 1
+B selects A state: ./scripts/k3d down => exit 1
+k3d: prepared state belongs to the unix://<ENGINE_A> container endpoint, but this invocation selected unix://<ENGINE_B>. Re-select the creating endpoint or use a separate OCC_K3D_STATE_DIR. A historical socket alias cannot prove which endpoint created the journal.
+
+After both refusals, on each engine: same journal SHA256, same full container-ID
+set, same volume-name set, 3 containers, 10 volumes, 1 cluster, 2 Ready nodes.
+An explicit A state directory on B was also refused with exit 1.
+
+Real socket alias check:
+  Alias -> A; ./scripts/k3d info using A state => exit 0. A pass-through
+  Podman CLI captured CONTAINER_HOST, DOCKER_HOST and OCC_K3D_CONTAINER_ENDPOINT
+  for its inspection; all three matched A's resolved Unix socket.
+  Same alias repointed -> B; ./scripts/k3d info using A state => exit 1.
+  A separate empty historical journal recording the movable alias was refused
+  both before and after retargeting. Both live inventories remained identical.
+
+A selects its own state: ./scripts/k3d down => exit 0
+[k3d:podman] Removing the owned cluster, images, and PostgreSQL resources.
+Podman-backed k3d environment removed.
+After A cleanup: A had zero clusters, containers and volumes; its journal was
+removed. B's journal, container IDs, volumes, cluster and both Ready nodes
+matched its original inventory. B then ran its own down with exit 0, leaving
+both engines empty with both journals removed.
+Second down on each owner => exit 0
+Podman-backed k3d environment is already down.
+
+Docker fallback control. For the comparison a temporary copy of each test
+fixture placed an external recording docker shim inside its own executable
+directory. It logged only the subcommand and always exited 86. Production
+launcher and test assertions were unchanged by the instrumentation.
+Cases: selected socket with default Machine stopped; missing selected socket.
+
+  Launcher / test setup                     Tests passed   Recorded Docker calls
+  31fc7480f / original PR #7773 tests         0 of 2         1: docker info
+  31fc7480f / revised tests                   0 of 2         0
+  Corrected launcher / revised tests          2 of 2         0
+  Corrected launcher / uninstrumented suite   2 of 2         (these two cases)
+
+The external CLI control returned 86. An additional dummy Docker-context Unix
+socket returned 503 on its intentional _ping. No subsequent requests reached
+that socket. All actual fixture prep/k3d operations used the two selected,
+disposable Podman engines. No real Docker-daemon operation was part of this run.
